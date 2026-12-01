@@ -57,7 +57,7 @@ log() {
 find "$LOG_DIR" -name 'dispatch-*.log' -mtime +15 -delete
 
 # 선택 환경변수라 없으면 실행을 막지 않는다
-token="$(sed -n 's/^GH_DISPATCH_TOKEN=//p' .env.prod 2>/dev/null | tail -n 1 | tr -d "\"'" || true)"
+token="$(sed -n 's/^GH_DISPATCH_TOKEN=//p' .env.prod 2>/dev/null | tail -n 1 | tr -d "\"'\r" || true)"
 if [[ -z "$token" ]]; then
     log "토큰 없음, 건너뜀"
     exit 0
@@ -79,7 +79,7 @@ code="$(printf 'header = "Authorization: Bearer %s"\nurl = "%s"\n' "$token" "$ur
 rc=$?
 set -e
 
-if [[ $rc -eq 0 && "$code" == 204 ]]; then
+if [[ $rc -eq 0 && "$code" == 2?? ]]; then
     log "set $set_no 실행 요청 성공"
     exit 0
 fi
@@ -119,7 +119,11 @@ fi
     printf '❌ *Status:* set %s 실행 요청 실패\n' "$set_no"
     printf '🔢 *HTTP:* %s\n' "$code"
     printf '💬 *Message:* %s\n' "$message"
-    printf '🔑 토큰 만료나 권한을 확인하세요 (.env.prod 의 GH_DISPATCH_TOKEN)\n'
+    if [[ $rc -ne 0 || "$code" == 5?? ]]; then
+        printf '🌐 GitHub 연결이나 GitHub 장애를 확인하세요\n'
+    else
+        printf '🔑 토큰 만료나 권한을 확인하세요 (.env.prod 의 GH_DISPATCH_TOKEN)\n'
+    fi
     printf '📅 *Timestamp (KST):* %s\n' "$(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M:%S')"
     printf '🖥 *실행 위치:* BO 서버\n'
     printf '📄 *Log:* %s\n' "$LOG"
