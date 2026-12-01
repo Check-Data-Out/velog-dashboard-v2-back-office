@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # 운영 BO 서버 crontab 이 매분 불러 일일 통계 20세트를 GitHub workflow_dispatch API 로 차례로 실행 요청하는 script
-# GitHub 예약(on.schedule) 전달이 10~14시간씩 늦어 세트가 하루 몇 번만 돈다. dispatch 는 예약과 다른 경로라 바로 run 이 생긴다
+# 예약(on.schedule)만으로는 전달이 10~14시간씩 늦어 세트가 하루 몇 번만 돌았다(2026-12 실측). dispatch 는 예약과 다른 경로라 바로 run 이 생긴다
 # GitHub 예약은 안전망으로 그대로 둔다. 같은 세트는 워크플로 concurrency 로 겹치지 않는다
 #
 # crontab 예시 (매분)
@@ -26,6 +26,7 @@ readonly LOG_DIR="$DISPATCH_HOME/logs"
 readonly ALERT_STAMP="$DISPATCH_HOME/last-alert"
 readonly PYTHON=./.venv/bin/python
 readonly REPO=Check-Data-Out/velog-dashboard-v2-back-office
+# 주기(분). DB 연결이나 velog 부하가 문제면 이 값만 늘린다. 세트 시작 분은 주기 안에 고르게 나뉜다
 readonly PERIOD=50
 readonly SETS=20
 
@@ -33,7 +34,7 @@ readonly SETS=20
 slot=$(($(date +%s) / 60 % PERIOD))
 set_no=""
 for ((n = 1; n <= SETS; n++)); do
-    if ((5 * (n - 1) / 2 == slot)); then
+    if ((PERIOD * (n - 1) / SETS == slot)); then
         set_no=$n
         break
     fi
@@ -56,8 +57,8 @@ log() {
 # 15일 지난 로그는 지운다
 find "$LOG_DIR" -name 'dispatch-*.log' -mtime +15 -delete
 
-# 선택 환경변수라 없으면 실행을 막지 않는다
-token="$(sed -n 's/^GH_DISPATCH_TOKEN=//p' .env.prod 2>/dev/null | tail -n 1 | tr -d "\"'\r" || true)"
+# 선택 환경변수라 없으면 실패로 치지 않고 건너뛴다
+token="$(sed -n 's/^GH_DISPATCH_TOKEN=//p' .env.prod 2>/dev/null | tail -n 1 | tr -d "\"'" || true)"
 if [[ -z "$token" ]]; then
     log "토큰 없음, 건너뜀"
     exit 0
@@ -101,7 +102,7 @@ except (OSError, ValueError, AttributeError):
 fi
 log "set $set_no 실행 요청 실패: HTTP $code, message: $message"
 
-# 토큰이 만료되면 매분 실패하므로 Slack 은 마지막 알림에서 한 시간이 지났을 때만 보낸다
+# 토큰이 만료되면 차례가 올 때마다(2~3분마다) 실패하므로 Slack 은 마지막 알림에서 한 시간이 지났을 때만 보낸다
 if [[ -n "$(find "$ALERT_STAMP" -mmin -60 2>/dev/null)" ]]; then
     log "1시간 안에 보낸 알림이 있어 Slack 생략"
     exit 1
@@ -119,11 +120,7 @@ fi
     printf '❌ *Status:* set %s 실행 요청 실패\n' "$set_no"
     printf '🔢 *HTTP:* %s\n' "$code"
     printf '💬 *Message:* %s\n' "$message"
-    if [[ $rc -ne 0 || "$code" == 5?? ]]; then
-        printf '🌐 GitHub 연결이나 GitHub 장애를 확인하세요\n'
-    else
-        printf '🔑 토큰 만료나 권한을 확인하세요 (.env.prod 의 GH_DISPATCH_TOKEN)\n'
-    fi
+    printf '🔑 HTTP 401·403 이면 토큰(GH_DISPATCH_TOKEN) 만료나 권한을 확인하세요\n'
     printf '📅 *Timestamp (KST):* %s\n' "$(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M:%S')"
     printf '🖥 *실행 위치:* BO 서버\n'
     printf '📄 *Log:* %s\n' "$LOG"

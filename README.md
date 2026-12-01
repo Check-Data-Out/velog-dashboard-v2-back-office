@@ -371,7 +371,7 @@ GitHub 에서 돌릴 때는 `gh workflow run "Weekly Analysis Batch"` 또는 `gh
 
 ## 일일 통계 실행 요청(서버 cron)
 
-GitHub 예약(`on.schedule`) 전달이 10~14시간씩 늦어 일일 통계 20세트(`run-daily-aggre-set{1..20}.yaml`)가 하루 몇 번만 돈다. 그래서 운영 BO 서버 crontab 이 `run-daily-dispatch.sh` 를 매분 불러 `workflow_dispatch` API 로 세트를 차례로 실행 요청한다. dispatch 는 예약과 다른 경로라 바로 run 이 생기고, 입력값을 생략하므로 세트의 기본 그룹 범위로 돈다. GitHub 예약은 안전망으로 그대로 둔다. 같은 세트는 워크플로 `concurrency` 로 겹치지 않는다.
+GitHub 예약(`on.schedule`)만으로는 전달이 10~14시간씩 늦어 일일 통계 20세트(`run-daily-aggre-set{1..20}.yaml`)가 하루 몇 번만 돌았다(2026-12 실측). 그래서 운영 BO 서버 crontab 이 `run-daily-dispatch.sh` 를 매분 불러 `workflow_dispatch` API 로 세트를 차례로 실행 요청한다. dispatch 는 예약과 다른 경로라 바로 run 이 생기고, 입력값을 생략하므로 세트의 기본 그룹 범위로 돈다. GitHub 예약은 안전망으로 그대로 둔다. 같은 세트는 워크플로 `concurrency` 로 겹치지 않는다.
 
 ### 주기
 
@@ -389,13 +389,13 @@ GitHub 예약(`on.schedule`) 전달이 10~14시간씩 늦어 일일 통계 20세
 
 `.env.prod` 의 `GH_DISPATCH_TOKEN` 을 읽는다. fine-grained PAT 로 만들고, 저장소는 이 레포만, 권한은 Actions: Read and write 만 준다. 없으면 차례인 분마다 "토큰 없음, 건너뜀" 로그만 남기고 종료 코드 0 으로 끝난다. 토큰은 표준입력 설정(`curl -K -`)으로 넘겨 명령줄·로그에 나오지 않는다.
 
-응답이 204 가 아니면(토큰 만료·권한 부족·네트워크 실패 등) 로그에 HTTP 코드와 응답의 `message` 만 남기고 종료 코드 1 로 끝난다. Slack ❌ 는 `SLACK_WEBHOOK_URL` 로 한 시간에 한 번까지만 간다(기준: `~/daily-dispatch/last-alert` 수정 시각). 토큰이 만료되면 같은 조건으로 새 토큰을 만들어 `.env.prod` 의 `GH_DISPATCH_TOKEN` 값만 바꾼다. 다음 차례 분부터 새 값을 읽으므로 재시작은 필요 없다.
+응답이 2xx 가 아니면(토큰 만료·권한 부족·네트워크 실패 등) 로그에 HTTP 코드와 응답의 `message` 만 남기고 종료 코드 1 로 끝난다. Slack ❌ 는 `SLACK_WEBHOOK_URL` 로 한 시간에 한 번까지만 간다(기준: `~/daily-dispatch/last-alert` 수정 시각). 토큰이 만료되면 같은 조건으로 새 토큰을 만들어 `.env.prod` 의 `GH_DISPATCH_TOKEN` 값만 바꾼다. 다음 차례 분부터 새 값을 읽으므로 재시작은 필요 없다.
 
 ### 로그
 
 ```text
 ~/daily-dispatch/
-  logs/dispatch-<YYYYMMDD>.log   # KST 날짜. 요청 성공·실패·건너뜀을 한 줄씩. 약 15일 지난 파일(`-mtime +15`, 실제로는 16일째부터)은 요청하는 분에 삭제
+  logs/dispatch-<YYYYMMDD>.log   # KST 날짜. 요청 성공·실패·건너뜀과 Slack 결과를 남긴다. 15일 지난 파일은 차례인 분에 삭제
   last-alert                     # 마지막 실패 Slack 을 보낸 시각(수정 시각)
 ```
 
