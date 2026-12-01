@@ -2,7 +2,8 @@
 
 # 운영 BO 서버 crontab 이 매분 불러 일일 통계 20세트를 GitHub workflow_dispatch API 로 차례로 실행 요청하는 script
 # 예약(on.schedule)만으로는 전달이 10~14시간씩 늦어 세트가 하루 몇 번만 돌았다(2026-12 실측). dispatch 는 예약과 다른 경로라 바로 run 이 생긴다
-# GitHub 예약은 안전망으로 그대로 둔다. 같은 세트는 워크플로 concurrency 로 겹치지 않는다
+# 일일 통계 세트 워크플로에는 예약(on.schedule)을 두지 않는다. 늦게 온 예약이 주기 사이에 끼고, 60일 무활동 자동 비활성화 대상이 되기 때문이다.
+# 같은 세트는 워크플로 concurrency 로 겹치지 않는다
 #
 # crontab 예시 (매분)
 #   * * * * *  <레포 폴더>/run-daily-dispatch.sh

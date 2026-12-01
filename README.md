@@ -371,7 +371,7 @@ GitHub 에서 돌릴 때는 `gh workflow run "Weekly Analysis Batch"` 또는 `gh
 
 ## 일일 통계 실행 요청(서버 cron)
 
-GitHub 예약(`on.schedule`)만으로는 전달이 10~14시간씩 늦어 일일 통계 20세트(`run-daily-aggre-set{1..20}.yaml`)가 하루 몇 번만 돌았다(2026-12 실측). 그래서 운영 BO 서버 crontab 이 `run-daily-dispatch.sh` 를 매분 불러 `workflow_dispatch` API 로 세트를 차례로 실행 요청한다. dispatch 는 예약과 다른 경로라 바로 run 이 생기고, 입력값을 생략하므로 세트의 기본 그룹 범위로 돈다. GitHub 예약은 안전망으로 그대로 둔다. 같은 세트는 워크플로 `concurrency` 로 겹치지 않는다.
+GitHub 예약(`on.schedule`)만으로는 전달이 10~14시간씩 늦어 일일 통계 20세트(`run-daily-aggre-set{1..20}.yaml`)가 하루 몇 번만 돌았다(2026-12 실측). 그래서 운영 BO 서버 crontab 이 `run-daily-dispatch.sh` 를 매분 불러 `workflow_dispatch` API 로 세트를 차례로 실행 요청한다. dispatch 는 예약과 다른 경로라 바로 run 이 생기고, 입력값을 생략하므로 세트의 기본 그룹 범위로 돈다. 세트 워크플로에는 예약(`on.schedule`)을 두지 않는다. 늦게 온 예약이 50분 주기 사이에 끼어들고, 예약이 있는 워크플로는 공개 저장소에서 60일 무활동이면 자동으로 꺼져 dispatch 도 막히기 때문이다. 같은 세트는 워크플로 `concurrency` 로 겹치지 않는다.
 
 ### 주기
 
@@ -383,7 +383,7 @@ GitHub 예약(`on.schedule`)만으로는 전달이 10~14시간씩 늦어 일일 
 * * * * *  <레포>/run-daily-dispatch.sh
 ```
 
-끄려면 이 줄을 지운다. 그러면 GitHub 예약만 남는다.
+끄려면 이 줄을 지운다. 세트 워크플로에는 예약(`on.schedule`)이 없으므로 그동안 일일 통계는 돌지 않는다. 급하면 `gh workflow run "Daily Stats Batch (setN)"` 로 손 실행한다.
 
 ### 토큰과 실패 알림
 

@@ -11,12 +11,9 @@ on:
         description: 'Maximum group number'
         required: true
         default: '800'
-  schedule:
-    # 세트마다 3분씩 엇갈려 매시 한 번 돈다(set1 02분 … set20 59분). 정각에 20개가 몰리면 GitHub 가 대부분 늦추거나 버린다
-    - cron: "47 * * * *"
 
 # 같은 세트가 겹쳐 돌면 동일 (post, date) 행이 중복 생성된다.
-# 수동 dispatch 와 cron 이 겹치는 상황을 막는다.
+# 서버 cron 이 보낸 dispatch 와 손 실행이 겹치는 상황을 막는다.
 concurrency:
   group: daily-aggre-set16
   cancel-in-progress: false
