@@ -288,7 +288,7 @@ gunicorn 과 같은 사용자로 돈다. 파일은 본인만 읽을 수 있다(`
 | 공통 | `SECRET_KEY`(필수), `DATABASE_ENGINE`, `DATABASE_NAME`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST` |
 | 분석 | `OPENAI_API_KEY` |
 | 발송 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `DEFAULT_FROM_EMAIL`, `NEWSLETTER_UNSUBSCRIBE_SECRET` |
-| 선택 | `SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE`, `SLACK_WEBHOOK_URL`(`run-weekly.sh` 가 읽음, 없으면 Slack 알림만 생략) |
+| 선택 | `SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE`, `SLACK_WEBHOOK_URL`(`run-weekly.sh`·`run-daily-dispatch.sh` 가 읽음, 없으면 Slack 알림만 생략), `GH_DISPATCH_TOKEN`(`run-daily-dispatch.sh` 가 읽음, 아래 [일일 통계 실행 요청](#일일-통계-실행-요청서버-cron)) |
 
 `POSTGRES_PORT` 는 스크립트가 pooler 트랜잭션 모드(6543)로 고정하므로 `.env.prod` 값을 쓰지 않는다. 뉴스레터 서명 키가 없거나 32바이트보다 짧으면 발송은 계속하되 이메일 수신거부 링크로 보낸다.
 
@@ -366,6 +366,38 @@ GitHub 에서 돌릴 때는 `gh workflow run "Weekly Analysis Batch"` 또는 `gh
   - 서버와 GitHub 에서 손 실행을 동시에 시작해도 같은 일이 생긴다.
   - 피하려면 손 실행은 예약 시각(09:30, 13:10) 전후 몇 분을 피하고, 한쪽 실행이 끝난 뒤에 다른 쪽을 시작한다.
   - 막는 방법: GitHub 실행(`GITHUB_ACTIONS=true`)일 때만 보내기 직전에 최근 시작 표시를 다시 본다. 확률이 매우 낮아 이번에는 넣지 않았다.
+
+---
+
+## 일일 통계 실행 요청(서버 cron)
+
+GitHub 예약(`on.schedule`)만으로는 전달이 10~14시간씩 늦어 일일 통계 20세트(`run-daily-aggre-set{1..20}.yaml`)가 하루 몇 번만 돌았다(2026-12 실측). 그래서 운영 BO 서버 crontab 이 `run-daily-dispatch.sh` 를 매분 불러 `workflow_dispatch` API 로 세트를 차례로 실행 요청한다. dispatch 는 예약과 다른 경로라 바로 run 이 생기고, 입력값을 생략하므로 세트의 기본 그룹 범위로 돈다. 세트 워크플로에는 예약(`on.schedule`)을 두지 않는다. 늦게 온 예약이 50분 주기 사이에 끼어들고, 예약이 있는 워크플로는 공개 저장소에서 60일 무활동이면 자동으로 꺼져 dispatch 도 막히기 때문이다. 같은 세트는 워크플로 `concurrency` 로 겹치지 않는다.
+
+### 주기
+
+50분 주기다. 이번 분(Unix 시각 / 60)을 50 으로 나눈 나머지가 세트 N 의 오프셋 `(5*(N-1))/2`(set1 0분, set2 2분, set3 5분, set4 7분, … set20 47분)와 같으면 그 세트 하나만 요청한다. 세트마다 정확히 50분 간격이고, 1분에 최대 1건만 보낸다. 실행은 보통 15~35분이지만 48분 시간 제한까지 갈 때가 있어, 그때는 다음 요청이 같은 세트의 실행이 끝날 때까지 대기한다(`concurrency`). 할 일 없는 분에는 로그도 남기지 않고 끝난다.
+
+### 서버 crontab
+
+```cron
+* * * * *  <레포>/run-daily-dispatch.sh
+```
+
+끄려면 이 줄을 지운다. 세트 워크플로에는 예약(`on.schedule`)이 없으므로 그동안 일일 통계는 돌지 않는다. 급하면 `gh workflow run "Daily Stats Batch (setN)"` 로 손 실행한다.
+
+### 토큰과 실패 알림
+
+`.env.prod` 의 `GH_DISPATCH_TOKEN` 을 읽는다. fine-grained PAT 로 만들고, 저장소는 이 레포만, 권한은 Actions: Read and write 만 준다. 없으면 차례인 분마다 "토큰 없음, 건너뜀" 로그만 남기고 종료 코드 0 으로 끝난다. 토큰은 표준입력 설정(`curl -K -`)으로 넘겨 명령줄·로그에 나오지 않는다.
+
+응답이 2xx 가 아니면(토큰 만료·권한 부족·네트워크 실패 등) 로그에 HTTP 코드와 응답의 `message` 만 남기고 종료 코드 1 로 끝난다. Slack ❌ 는 `SLACK_WEBHOOK_URL` 로 한 시간에 한 번까지만 간다(기준: `~/daily-dispatch/last-alert` 수정 시각). 토큰이 만료되면 같은 조건으로 새 토큰을 만들어 `.env.prod` 의 `GH_DISPATCH_TOKEN` 값만 바꾼다. 다음 차례 분부터 새 값을 읽으므로 재시작은 필요 없다.
+
+### 로그
+
+```text
+~/daily-dispatch/
+  logs/dispatch-<YYYYMMDD>.log   # KST 날짜. 요청 성공·실패·건너뜀과 Slack 결과를 남긴다. 15일 지난 파일은 차례인 분에 삭제
+  last-alert                     # 마지막 실패 Slack 을 보낸 시각(수정 시각)
+```
 
 ---
 
