@@ -389,13 +389,15 @@ GitHub 예약(`on.schedule`)만으로는 전달이 10~14시간씩 늦어 일일 
 
 `.env.prod` 의 `GH_DISPATCH_TOKEN` 을 읽는다. fine-grained PAT 로 만들고, 저장소는 이 레포만, 권한은 Actions: Read and write 만 준다. 없으면 차례인 분마다 "토큰 없음, 건너뜀" 로그만 남기고 종료 코드 0 으로 끝난다. 토큰은 표준입력 설정(`curl -K -`)으로 넘겨 명령줄·로그에 나오지 않는다.
 
-응답이 2xx 가 아니면(토큰 만료·권한 부족·네트워크 실패 등) 로그에 HTTP 코드와 응답의 `message` 만 남기고 종료 코드 1 로 끝난다. Slack ❌ 는 `SLACK_WEBHOOK_URL` 로 한 시간에 한 번까지만 간다(기준: `~/daily-dispatch/last-alert` 수정 시각). 토큰이 만료되면 같은 조건으로 새 토큰을 만들어 `.env.prod` 의 `GH_DISPATCH_TOKEN` 값만 바꾼다. 다음 차례 분부터 새 값을 읽으므로 재시작은 필요 없다.
+GitHub 5xx 와 응답을 못 받은 경우(시간 초과, 연결 끊김 등)는 10초, 30초 뒤 두 번까지 다시 보낸다. GitHub 이 가끔 요청 한 번에만 500 을 주는데(2026-12 실측), 바로 포기하면 그 세트가 한 주기(50분)를 건너뛰기 때문이다. 재시도는 최대 100초라 다음 세트 차례(2분 뒤) 전에 끝난다. 500 이나 시간 초과인데 run 이 생긴 경우 재시도가 하나를 더 만들 수 있지만 `concurrency` 가 겹치지 않게 뒤에 세운다. 재시도로 성공하면 로그에 "실행 요청 성공 (재시도 N회 뒤)" 가 남고 알림은 가지 않는다. 4xx(401, 403, 404, 422 등)는 다시 보내도 같으므로 재시도하지 않는다.
+
+재시도까지 실패하거나 재시도 대상이 아닌 실패면 로그에 HTTP 코드, 응답의 `message`(없으면 본문, 앞 200자), GitHub 요청 ID(`x-github-request-id`), 재시도 횟수를 남기고 종료 코드 1 로 끝난다. Slack ❌ 는 `SLACK_WEBHOOK_URL` 로 한 시간에 한 번까지만 간다(기준: `~/daily-dispatch/last-alert` 수정 시각). 토큰이 만료되면 같은 조건으로 새 토큰을 만들어 `.env.prod` 의 `GH_DISPATCH_TOKEN` 값만 바꾼다. 다음 차례 분부터 새 값을 읽으므로 재시작은 필요 없다.
 
 ### 로그
 
 ```text
 ~/daily-dispatch/
-  logs/dispatch-<YYYYMMDD>.log   # KST 날짜. 요청 성공·실패·건너뜀과 Slack 결과를 남긴다. 15일 지난 파일은 차례인 분에 삭제
+  logs/dispatch-<YYYYMMDD>.log   # KST 날짜. 요청 성공, 실패, 건너뜀, 일시 오류(재시도), Slack 결과를 남긴다. 15일 지난 파일은 차례인 분에 삭제
   last-alert                     # 마지막 실패 Slack 을 보낸 시각(수정 시각)
 ```
 
