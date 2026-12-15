@@ -94,6 +94,29 @@ request_dispatch() {
     request_id="$(tr -d '\r' <"$header_file" | awk 'tolower($1) == "x-github-request-id:" { id = $2 } END { print id }')"
 }
 
+# 마지막 응답의 message 필드를 message 에 채운다. 없으면(JSON 이 아닌 오류 응답 등) 본문을 쓴다. 한 줄로 줄여 앞 200자만 남긴다
+read_message() {
+    if [[ "$code" == 000 ]]; then
+        message="curl 실패 (exit $rc)"
+        return
+    fi
+    message="$("$PYTHON" -c '
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+        body = f.read()
+except OSError:
+    body = ""
+try:
+    message = json.loads(body).get("message", "")
+except (ValueError, AttributeError):
+    message = ""
+print(" ".join(str(message or body).split())[:200])
+' "$body_file")"
+}
+
 # 다시 보내면 될 수 있는 실패만 고른다: 응답을 못 받은 경우(HTTP 000: 시간 초과, 연결 끊김)와 5xx. 4xx(401, 403, 404, 422 등)는 다시 보내도 같다
 is_transient() {
     [[ "$code" == 000 || "$code" == 5?? ]]
@@ -126,26 +149,7 @@ while :; do
     attempt=$((attempt + 1))
 done
 
-# 응답의 message 필드를 꺼낸다. 없으면(JSON 이 아닌 오류 응답 등) 본문을 쓴다. 한 줄로 줄여 앞 200자만 남긴다
-if [[ "$code" == 000 ]]; then
-    message="curl 실패 (exit $rc)"
-else
-    message="$("$PYTHON" -c '
-import json
-import sys
-
-try:
-    with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
-        body = f.read()
-except OSError:
-    body = ""
-try:
-    message = json.loads(body).get("message", "")
-except (ValueError, AttributeError):
-    message = ""
-print(" ".join(str(message or body).split())[:200])
-' "$body_file")"
-fi
+read_message
 log "set $set_no 실행 요청 실패: HTTP $code, message: $message, request id: ${request_id:-없음}, 재시도 ${attempt}회"
 
 # 토큰이 만료되면 차례가 올 때마다(2~3분마다) 실패하므로 Slack 은 마지막 알림에서 한 시간이 지났을 때만 보낸다
