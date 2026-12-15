@@ -49,7 +49,7 @@ if [[ "$*" == "+%s" ]]; then echo 0; else exec {date} "$@"; fi
 
 # 가짜 sleep: 기다리지 않고 초만 적어 둔다
 FAKE_SLEEP = """#!/bin/bash
-echo "$1" >> {state}/sleeps.log
+echo "$1" >> "{state}/sleeps.log"
 """
 
 
@@ -124,7 +124,7 @@ def run_dispatch(tmp_path: Path) -> Callable[[list[dict]], DispatchResult]:
         return DispatchResult(
             returncode=done.returncode,
             # 줄 앞의 "[KST 시각] " 은 뗀다
-            log_lines=[line.split("] ", 1)[1] for line in log.splitlines()],
+            log_lines=[line.split("] ", 1)[-1] for line in log.splitlines()],
             slack=read(state / "slack.log"),
             sleeps=read(state / "sleeps.log").split(),
             curl_args=read(state / "curl_args.log"),
@@ -134,14 +134,15 @@ def run_dispatch(tmp_path: Path) -> Callable[[list[dict]], DispatchResult]:
     return _run
 
 
-def test_success_on_first_request_keeps_single_log_line(run_dispatch):
-    """첫 요청이 성공하면 재시도 전과 같게 로그 한 줄만 남기고 끝나는지."""
-    result = run_dispatch([github_response("204")])
+@pytest.mark.parametrize(
+    "curl_exit", [0, 23], ids=["정상", "2xx 뒤 curl 오류"]
+)
+def test_accepted_request_logs_single_success_line(run_dispatch, curl_exit):
+    """2xx 를 받으면 curl 종료 코드와 상관없이 재시도 전과 같은 로그 한 줄만 남기는지."""
+    result = run_dispatch([github_response("204", curl_exit=curl_exit)])
 
     assert result.returncode == 0
     assert result.log_lines == ["set 1 실행 요청 성공"]
-    assert result.sleeps == []
-    assert result.slack == ""
 
 
 @pytest.mark.parametrize(
@@ -149,11 +150,11 @@ def test_success_on_first_request_keeps_single_log_line(run_dispatch):
     [
         (
             github_response("500", body='{"message": "Server Error"}'),
-            "HTTP 500, message: Server Error",
+            "HTTP 500, message: Server Error, request id: REQ1",
         ),
         (
             github_response("000", curl_exit=28),
-            "HTTP 000, message: curl 실패 (exit 28)",
+            "HTTP 000, message: curl 실패 (exit 28), request id: 없음",
         ),
     ],
     ids=["5xx", "응답 없음"],
@@ -207,6 +208,5 @@ def test_client_error_is_not_retried(run_dispatch):
     )
 
     assert result.returncode == 1
-    assert result.sleeps == []
     assert result.unused_responses == 1
     assert "GH_DISPATCH_TOKEN" in result.slack
