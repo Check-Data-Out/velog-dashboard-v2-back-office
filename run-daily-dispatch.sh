@@ -14,6 +14,7 @@
 #
 # 토큰은 .env.prod 의 GH_DISPATCH_TOKEN 을 쓴다 (fine-grained PAT, 이 저장소만, Actions: Read and write)
 # 없으면 로그 한 줄만 남기고 건너뛴다. 토큰은 명령줄 인자·로그에 남기지 않는다
+# GitHub 5xx 나 연결 실패는 10초, 30초 뒤 두 번까지 다시 보낸다. 그래도 안 되거나 다시 보내도 같은 실패(401, 403 등)일 때만 실패로 친다
 # 실패 Slack 은 .env.prod 의 SLACK_WEBHOOK_URL 로 한 시간에 한 번까지만 보낸다. 웹훅이 없으면 알림만 생략한다
 # 로그는 ~/daily-dispatch/logs, 마지막 실패 알림 시각은 ~/daily-dispatch/last-alert 수정 시각에 남는다
 set -euo pipefail
@@ -30,6 +31,8 @@ readonly REPO=Check-Data-Out/velog-dashboard-v2-back-office
 # 주기(분). DB 연결이나 velog 부하가 문제면 이 값만 늘린다. 세트 시작 분은 주기 안에 고르게 나뉜다
 readonly PERIOD=50
 readonly SETS=20
+# 일시 오류 뒤 다시 보내기 전에 기다리는 초. 칸 수가 재시도 횟수다
+readonly RETRY_WAITS=(10 30)
 
 # 이번 분 차례인 세트를 찾는다. 없으면 로그도 남기지 않고 끝낸다
 slot=$(($(date +%s) / 60 % PERIOD))
@@ -66,42 +69,79 @@ if [[ -z "$token" ]]; then
 fi
 
 body_file="$(mktemp)"
+header_file="$(mktemp)"
 payload_file="$(mktemp)"
-trap 'rm -f "$body_file" "$payload_file"' EXIT
+trap 'rm -f "$body_file" "$header_file" "$payload_file"' EXIT
 
 # 토큰과 주소는 표준입력 설정(-K -)으로 넘겨 명령줄·로그에 나오지 않게 한다. 입력값을 생략하면 세트의 기본 그룹 범위로 돈다
 url="https://api.github.com/repos/$REPO/actions/workflows/run-daily-aggre-set$set_no.yaml/dispatches"
-set +e
-code="$(printf 'header = "Authorization: Bearer %s"\nurl = "%s"\n' "$token" "$url" \
-    | curl -s --max-time 20 \
-        -H 'Accept: application/vnd.github+json' \
-        -H 'X-GitHub-Api-Version: 2022-11-28' \
-        --data '{"ref":"main"}' \
-        -o "$body_file" -w '%{http_code}' -K -)"
-rc=$?
-set -e
 
-if [[ $rc -eq 0 && "$code" == 2?? ]]; then
-    log "set $set_no 실행 요청 성공"
-    exit 0
-fi
+# 요청을 한 번 보내고 rc(curl 종료 코드), code(HTTP 코드), request_id(GitHub 요청 ID)를 채운다
+request_dispatch() {
+    : >"$body_file"
+    : >"$header_file"
+    set +e
+    code="$(printf 'header = "Authorization: Bearer %s"\nurl = "%s"\n' "$token" "$url" \
+        | curl -s --max-time 20 \
+            -H 'Accept: application/vnd.github+json' \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            --data '{"ref":"main"}' \
+            -D "$header_file" -o "$body_file" -w '%{http_code}' -K -)"
+    rc=$?
+    set -e
+    # curl 이 응답 코드를 쓰기 전에 죽으면 빈 값이다. 응답을 못 받은 경우(000)와 같이 다룬다
+    code=${code:-000}
+    request_id="$(tr -d '\r' <"$header_file" | awk 'tolower($1) == "x-github-request-id:" { id = $2 } END { print id }')"
+}
 
-# 응답 본문 전체는 남기지 않고 message 필드만 꺼낸다
-if [[ $rc -ne 0 ]]; then
-    message="curl 실패 (exit $rc)"
-else
+# 마지막 응답의 message 필드를 message 에 채운다. 없으면(JSON 이 아닌 오류 응답 등) 본문을 쓴다. 한 줄로 줄여 앞 200자만 남긴다
+read_message() {
+    if [[ $rc -ne 0 ]]; then
+        message="curl 실패 (exit $rc)"
+        return
+    fi
     message="$("$PYTHON" -c '
 import json
 import sys
 
 try:
-    with open(sys.argv[1], encoding="utf-8") as f:
-        print(json.load(f).get("message", ""))
-except (OSError, ValueError, AttributeError):
-    print("")
+    with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+        body = f.read()
+except OSError:
+    body = ""
+try:
+    message = json.loads(body).get("message", "")
+except (ValueError, AttributeError):
+    message = ""
+print(" ".join(str(message or body).split())[:200])
 ' "$body_file")"
-fi
-log "set $set_no 실행 요청 실패: HTTP $code, message: $message"
+}
+
+# GitHub 5xx 는 대부분 한 번으로 끝난다(2026-12 실측: 공지된 장애 밖 실패는 전부 단발 500). 바로 포기하면 그 세트가 한 주기를 건너뛴다
+# 다시 보내는 것은 응답을 못 받은 경우(HTTP 000: 시간 초과, 연결 끊김)와 5xx 뿐이다. 4xx(401, 403, 404, 422 등)는 다시 보내도 같다
+# 요청 20초 3번과 대기 40초로 최대 100초, 실패 Slack 까지 약 115초라 다음 세트 차례(2분 뒤) 전에 끝난다
+# 500 이나 시간 초과인데 run 이 생긴 경우 재시도가 하나를 더 만들 수 있다. 워크플로 concurrency 가 겹치지 않게 뒤에 세운다
+# 같은 이유로 2xx 는 curl 종료 코드와 상관없이 성공으로 친다. GitHub 가 이미 받은 요청을 다시 보내지 않는다
+attempt=0
+while :; do
+    request_dispatch
+    if [[ "$code" == 2?? ]]; then
+        if ((attempt == 0)); then
+            log "set $set_no 실행 요청 성공"
+        else
+            log "set $set_no 실행 요청 성공 (재시도 ${attempt}회 뒤)"
+        fi
+        exit 0
+    fi
+    read_message
+    if [[ "$code" != 000 && "$code" != 5?? ]] || ((attempt >= ${#RETRY_WAITS[@]})); then
+        break
+    fi
+    log "set $set_no 일시 오류: HTTP $code, message: $message, request id: ${request_id:-없음}, ${RETRY_WAITS[attempt]}초 뒤 재시도"
+    sleep "${RETRY_WAITS[attempt]}"
+    attempt=$((attempt + 1))
+done
+log "set $set_no 실행 요청 실패: HTTP $code, message: $message, request id: ${request_id:-없음}, 재시도 ${attempt}회"
 
 # 토큰이 만료되면 차례가 올 때마다(2~3분마다) 실패하므로 Slack 은 마지막 알림에서 한 시간이 지났을 때만 보낸다
 if [[ -n "$(find "$ALERT_STAMP" -mmin -60 2>/dev/null)" ]]; then
@@ -121,7 +161,11 @@ fi
     printf '❌ *Status:* set %s 실행 요청 실패\n' "$set_no"
     printf '🔢 *HTTP:* %s\n' "$code"
     printf '💬 *Message:* %s\n' "$message"
-    printf '🔑 HTTP 401·403 이면 토큰(GH_DISPATCH_TOKEN) 만료나 권한을 확인하세요\n'
+    printf '🔁 *재시도:* %s회\n' "$attempt"
+    printf '🆔 *Request ID:* %s\n' "${request_id:-없음}"
+    if [[ "$code" == 401 || "$code" == 403 ]]; then
+        printf '🔑 토큰(GH_DISPATCH_TOKEN) 만료나 권한을 확인하세요\n'
+    fi
     printf '📅 *Timestamp (KST):* %s\n' "$(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M:%S')"
     printf '🖥 *실행 위치:* BO 서버\n'
     printf '📄 *Log:* %s\n' "$LOG"
