@@ -127,6 +127,37 @@ def test_send_email_puts_headers_into_simple_content(
     )
 
 
+def test_send_email_puts_reply_to_into_reply_to_addresses(
+    sesv2_client: BaseClient, stubber: Stubber
+) -> None:
+    """회신 주소를 SES v2 ReplyToAddresses 로 보낸다."""
+    stubber.add_response(
+        "send_email",
+        {"MessageId": "message-id"},
+        {
+            "FromEmailAddress": "from@example.com",
+            "Destination": {"ToAddresses": ["to@example.com"]},
+            "ReplyToAddresses": ["reply@example.com"],
+            "Content": {
+                "Simple": {
+                    "Subject": {"Data": "제목", "Charset": "UTF-8"},
+                    "Body": {"Text": {"Data": "본문", "Charset": "UTF-8"}},
+                }
+            },
+        },
+    )
+
+    SESClient(sesv2_client).send_email(
+        EmailMessage(
+            to=["to@example.com"],
+            from_email="from@example.com",
+            subject="제목",
+            text_body="본문",
+            reply_to=["reply@example.com"],
+        )
+    )
+
+
 def test_send_email_raises_sending_blocked_error_when_sending_paused(
     sesv2_client: BaseClient, stubber: Stubber
 ) -> None:

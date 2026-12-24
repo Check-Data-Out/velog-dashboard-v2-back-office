@@ -143,6 +143,10 @@ class SESClient(MailClient):
             if message.bcc:
                 email_args["Destination"]["BccAddresses"] = message.bcc
 
+            # 회신 주소 추가
+            if message.reply_to:
+                email_args["ReplyToAddresses"] = message.reply_to
+
             # HTML 본문 추가
             if message.html_body:
                 email_args["Content"]["Simple"]["Body"]["Html"] = {

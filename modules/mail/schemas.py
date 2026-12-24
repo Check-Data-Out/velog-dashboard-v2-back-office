@@ -19,6 +19,7 @@ class EmailMessage:
     bcc: list[str] | None = None
     attachments: list[EmailAttachment] | None = None
     headers: list[tuple[str, str]] | None = None
+    reply_to: list[str] | None = None
 
 
 @dataclass
