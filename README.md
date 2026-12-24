@@ -1,5 +1,7 @@
 # velog-dashboard-v2-back-office
 
+> **Velog Dashboard의 서비스 종료 시각은 2026년 12월 31일 밤 11시입니다.** 이 저장소의 코드는 기록으로 남겨 둡니다.
+
 Velog-Dashboard v2의 데이터, 스크래핑, 백오피스용 레포지토리입니다.
 
 ## Requirements
