@@ -108,7 +108,7 @@ class ServiceClosureNotice:
         failed_emails = set(
             NotiMailLog.objects.filter(
                 is_success=False, subject=SUBJECT
-            ).values_list(Lower("user__email"), flat=True)
+            ).values_list("recipient_email", flat=True)
         )
         # 계속 실패하는 주소가 앞에 모이면 다시 돌려도 연속 실패로 멈추므로
         # 실패 기록이 있는 이메일은 뒤로 보낸다
@@ -127,6 +127,7 @@ class ServiceClosureNotice:
             error = self._send(ses_client, message, user_id=target["id"])
             NotiMailLog.objects.create(
                 user_id=target["id"],
+                recipient_email=target["email_key"],
                 subject=message.subject,
                 body=message.text_body,
                 is_success=error is None,
@@ -144,14 +145,15 @@ class ServiceClosureNotice:
     def _targets() -> QuerySet:
         """이메일이 있고 아직 이 안내를 받지 않은 계정. 이메일마다 하나만 고른다.
 
-        대소문자만 다른 이메일은 같은 이메일로 본다.
+        대소문자만 다른 이메일은 같은 이메일로 본다. 계정의 이메일은 보낸 뒤 바뀔 수
+        있어, 받았는지는 기록에 남은 주소로 본다. 기록까지 지우면 다시 대상이 된다.
         """
         received_emails = NotiMailLog.objects.filter(
             is_success=True,
             subject=SUBJECT,
-            # NULL 이 섞이면 NOT IN 이 모든 대상을 빼므로 수신자가 없는 기록은 뺀다
-            user__email__isnull=False,
-        ).values_list(Lower("user__email"), flat=True)
+            # NULL 이 섞이면 NOT IN 이 모든 대상을 빼므로 주소가 없는 기록은 뺀다
+            recipient_email__isnull=False,
+        ).values_list("recipient_email", flat=True)
         return (
             User.objects.filter(email__isnull=False)
             .exclude(email="")

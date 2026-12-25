@@ -195,7 +195,10 @@ class TestTargets:
         assert target_emails(closure) == [user.email]
 
         NotiMailLog.objects.create(
-            user=other, subject=closure.SUBJECT, is_success=True
+            user=other,
+            recipient_email=user.email,
+            subject=closure.SUBJECT,
+            is_success=True,
         )
         assert target_emails(closure) == []
 
@@ -205,16 +208,23 @@ class TestTargets:
         """종료 안내를 받은 이메일만 뺀다. 실패 기록이나 다른 메일 기록만 있으면 다시 넣는다"""
         # 받은 이메일을 쓰는 다른 계정도 다시 받지 않는다
         NotiMailLog.objects.create(
-            user=user, subject=closure.SUBJECT, is_success=True
+            user=user,
+            recipient_email=user.email,
+            subject=closure.SUBJECT,
+            is_success=True,
         )
         create_user(user.email)
         failed = create_user("failed@example.com")
         NotiMailLog.objects.create(
-            user=failed, subject=closure.SUBJECT, is_success=False
+            user=failed,
+            recipient_email=failed.email,
+            subject=closure.SUBJECT,
+            is_success=False,
         )
         newsletter = create_user("newsletter@example.com")
         NotiMailLog.objects.create(
             user=newsletter,
+            recipient_email=newsletter.email,
             subject="벨로그 대시보드 주간 뉴스레터 #1",
             is_success=True,
         )
@@ -222,17 +232,12 @@ class TestTargets:
         assert target_emails(closure) == [failed.email, newsletter.email]
 
     def test_received_logs_without_email_do_not_hide_other_targets(
-        self, closure, user, create_user
+        self, closure, user
     ):
-        """받은 계정이 지워졌거나 이메일이 NULL 로 바뀐 기록이 있어도 나머지 대상은 그대로다"""
+        """받는 주소가 없는 기록이 섞여 있어도 나머지 대상은 그대로다"""
         NotiMailLog.objects.create(
             user=None, subject=closure.SUBJECT, is_success=True
         )
-        cleared = create_user("cleared@example.com")
-        NotiMailLog.objects.create(
-            user=cleared, subject=closure.SUBJECT, is_success=True
-        )
-        User.objects.filter(pk=cleared.pk).update(email=None)
 
         assert target_emails(closure) == [user.email]
 
@@ -284,9 +289,11 @@ class TestSendAll:
         logs = NotiMailLog.objects.filter(
             is_success=True, subject=closure.SUBJECT
         )
-        assert sorted(log.user.email for log in logs) == [
-            "other@example.com",
-            user.email,
+        assert sorted(
+            (log.user.email, log.recipient_email) for log in logs
+        ) == [
+            ("other@example.com", "other@example.com"),
+            (user.email, user.email),
         ]
         assert target_emails(closure) == []
         assert (work_dir / RESULT_FILE).read_text() == (
@@ -307,6 +314,42 @@ class TestSendAll:
         closure.main(["--send"])
 
         assert sent_emails(ses_client) == [user.email]
+
+    def test_rerun_does_not_resend_to_email_with_uppercase(
+        self, closure, ses_client, create_user
+    ):
+        """대문자가 섞인 이메일도 보낸 뒤에는 다시 보내지 않는다"""
+        create_user("Upper@Example.com")
+
+        closure.main(["--send"])
+
+        assert sent_emails(ses_client) == ["Upper@Example.com"]
+        assert target_emails(closure) == []
+
+    def test_rerun_after_email_change_follows_the_address(
+        self, closure, ses_client, user
+    ):
+        """보낸 뒤 계정의 이메일이 바뀌면 실제로 받지 않은 새 주소만 다시 대상이 된다"""
+        closure.main(["--send"])
+        old_email = user.email
+        # 로그인하면 velog 의 이메일로 바뀐다
+        User.objects.filter(pk=user.pk).update(email="new@example.com")
+
+        assert target_emails(closure) == ["new@example.com"]
+
+        User.objects.filter(pk=user.pk).update(email=old_email.upper())
+
+        assert target_emails(closure) == []
+
+    def test_rerun_after_account_is_deleted_does_not_resend(
+        self, closure, ses_client, user, create_user
+    ):
+        """받은 계정이 지워져도 같은 이메일을 쓰는 다른 계정으로 또 보내지 않는다"""
+        closure.main(["--send"])
+        create_user(user.email)
+        user.delete()
+
+        assert target_emails(closure) == []
 
     def test_stops_when_mail_log_cannot_be_saved(
         self, closure, ses_client, user, create_user, work_dir
@@ -515,6 +558,7 @@ class TestSendAll:
         for email in failing:
             NotiMailLog.objects.create(
                 user=create_user(email),
+                recipient_email=email,
                 subject=closure.SUBJECT,
                 is_success=False,
             )
@@ -544,10 +588,11 @@ class TestSendAll:
     def test_previously_failed_email_in_other_case_is_sent_last(
         self, closure, ses_client, create_user
     ):
-        """실패 기록이 대소문자만 다른 계정에 있어도 같은 이메일로 보고 뒤로 보낸다"""
-        create_user("a@example.com")
+        """실패 기록에 남은 주소와 대소문자만 다른 이메일은 뒤로 보낸다. 기록의 계정이 지워졌어도 같다"""
+        create_user("A@example.com")
         NotiMailLog.objects.create(
-            user=create_user("A@example.com"),
+            user=None,
+            recipient_email="a@example.com",
             subject=closure.SUBJECT,
             is_success=False,
         )
@@ -555,7 +600,7 @@ class TestSendAll:
 
         closure.main(["--send"])
 
-        assert sent_emails(ses_client) == ["b@example.com", "a@example.com"]
+        assert sent_emails(ses_client) == ["b@example.com", "A@example.com"]
 
     def test_sigterm_records_current_mail_then_stops(
         self, closure, ses_client, user, create_user, work_dir
