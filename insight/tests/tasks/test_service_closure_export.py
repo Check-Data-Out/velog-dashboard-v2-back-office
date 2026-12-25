@@ -3,7 +3,9 @@ import logging
 import plistlib
 import uuid
 from datetime import datetime, timedelta
+from pathlib import Path
 from subprocess import CalledProcessError, CompletedProcess
+from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -450,6 +452,36 @@ class TestSafety:
         assert exit_info.value.code == 1
         assert "--output 은" in logs.text
         assert list(other.iterdir()) == []
+
+    @pytest.mark.usefixtures("mounted_image")
+    @pytest.mark.parametrize("inside", ["requests", "output"])
+    def test_refuses_other_volume_mounted_inside_the_image(
+        self, export, logs, tmp_path, monkeypatch, inside
+    ):
+        """이미지 안의 폴더에 다른 볼륨이 연결되어 있으면 그 볼륨에는 읽고 쓰지 않는다"""
+        plain = tmp_path / "plain"
+        plain.mkdir()
+        requests = write_requests(plain if inside == "requests" else tmp_path)
+        output = (plain if inside == "output" else tmp_path) / "files"
+        real_stat = Path.stat
+
+        def stat(path, **kwargs):
+            result = real_stat(path, **kwargs)
+            if not path.is_relative_to(plain.resolve()):
+                return result
+            # 다른 볼륨은 st_dev 가 다르다
+            return SimpleNamespace(
+                st_mode=result.st_mode, st_dev=result.st_dev + 1
+            )
+
+        monkeypatch.setattr(Path, "stat", stat)
+
+        with pytest.raises(SystemExit) as exit_info:
+            export.main([str(requests), "--output", str(output)])
+
+        assert exit_info.value.code == 1
+        assert "암호화된 디스크 이미지 안이어야 함" in logs.text
+        assert not output.exists()
 
     @pytest.mark.usefixtures("mounted_image")
     def test_refuses_link_that_leads_out_of_the_image(

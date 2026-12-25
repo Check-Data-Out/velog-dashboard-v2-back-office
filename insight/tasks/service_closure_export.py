@@ -243,7 +243,10 @@ class ServiceClosureExport:
 
 
 def is_in_encrypted_image(path: Path) -> bool:
-    """path 가 지금 열려 있는 암호화된 디스크 이미지 안인지. 확인할 수 없으면 False"""
+    """path 가 지금 열려 있는 암호화된 디스크 이미지 안인지. 확인할 수 없으면 False.
+
+    이미지 안의 폴더에 다른 볼륨이 연결되어 있을 수 있어 볼륨(st_dev)도 비교한다.
+    """
     try:
         info = subprocess.run(
             ["hdiutil", "info", "-plist"], capture_output=True, check=True
@@ -252,6 +255,7 @@ def is_in_encrypted_image(path: Path) -> bool:
         return False
     return any(
         path.is_relative_to(entity["mount-point"])
+        and path.stat().st_dev == Path(entity["mount-point"]).stat().st_dev
         for image in plistlib.loads(info.stdout)["images"]
         if image.get("image-encrypted")
         for entity in image["system-entities"]
