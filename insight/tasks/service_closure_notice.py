@@ -25,7 +25,7 @@ import boto3
 import sentry_sdk
 import setup_django  # noqa
 from botocore.config import Config
-from botocore.exceptions import ConnectionClosedError, ReadTimeoutError
+from botocore.exceptions import HTTPClientError, SSLError
 from django.conf import settings
 from django.db.models import QuerySet
 from django.db.models.functions import Lower
@@ -48,8 +48,8 @@ SEND_OPENS_AT = datetime(2026, 12, 28, 9, 0, tzinfo=ZoneInfo("Asia/Seoul"))
 MAX_ATTEMPTS = 3
 # 하루 한도 초과처럼 모두에게 실패할 오류로 보고 멈추는 연속 실패 인원
 MAX_CONSECUTIVE_FAILURES = 5
-# 요청은 갔는데 응답만 못 받은 오류. 이미 보내졌을 수 있다
-MAYBE_SENT_ERRORS = (ReadTimeoutError, ConnectionClosedError)
+# 요청이 간 뒤에도 날 수 있는 오류(응답 시간 초과, 연결 끊김 등). 이미 보내졌을 수 있다
+MAYBE_SENT_ERRORS = (HTTPClientError, SSLError)
 # Slack 알림에 그대로 실리는 결과 파일 (현재 폴더). 이메일 주소를 쓰지 않는다
 RESULT_FILE = "service_closure_result.txt"
 
@@ -108,13 +108,13 @@ class ServiceClosureNotice:
         failed_emails = set(
             NotiMailLog.objects.filter(
                 is_success=False, subject=SUBJECT
-            ).values_list("user__email", flat=True)
+            ).values_list(Lower("user__email"), flat=True)
         )
         # 계속 실패하는 주소가 앞에 모이면 다시 돌려도 연속 실패로 멈추므로
         # 실패 기록이 있는 이메일은 뒤로 보낸다
         targets = sorted(
             self._targets(),
-            key=lambda target: target["email"] in failed_emails,
+            key=lambda target: target["email_key"] in failed_emails,
         )
         self.target_count = len(targets)
         ses_client = self._create_ses_client()
@@ -226,10 +226,11 @@ class ServiceClosureNotice:
                 if isinstance(e.__cause__, MAYBE_SENT_ERRORS):
                     self.maybe_sent_count += 1
                     break
+                if attempt < MAX_ATTEMPTS and not self.stop_reason:
+                    sleep(attempt)
+                # 기다리는 동안 SIGTERM 을 받았을 수도 있다
                 if self.stop_reason:
                     break
-                if attempt < MAX_ATTEMPTS:
-                    sleep(attempt)
         logger.error(
             f"Failed to send closure notice (id: {user_id}): {last_error}"
         )

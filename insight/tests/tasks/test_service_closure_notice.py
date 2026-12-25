@@ -10,7 +10,9 @@ import sentry_sdk
 from botocore.exceptions import (
     ConnectionClosedError,
     ConnectTimeoutError,
+    HTTPClientError,
     ReadTimeoutError,
+    SSLError,
 )
 from django.db import DatabaseError
 
@@ -401,16 +403,21 @@ class TestSendAll:
         )
 
     @pytest.mark.parametrize(
-        "error_class", [ReadTimeoutError, ConnectionClosedError]
+        "error",
+        [
+            ReadTimeoutError(endpoint_url="https://ses.example.com"),
+            ConnectionClosedError(endpoint_url="https://ses.example.com"),
+            SSLError(endpoint_url="https://ses.example.com", error="EOF"),
+            HTTPClientError(error="broken response"),
+        ],
+        ids=lambda error: type(error).__name__,
     )
     def test_does_not_retry_when_only_response_is_lost(
-        self, closure, ses_client, user, work_dir, error_class
+        self, closure, ses_client, user, work_dir, error
     ):
         """응답만 못 받은 메일은 이미 보내졌을 수 있어 재시도하지 않고 실패로 따로 센다"""
         boto_client = MagicMock()
-        boto_client.send_email.side_effect = error_class(
-            endpoint_url="https://ses.example.com"
-        )
+        boto_client.send_email.side_effect = error
         # 원래 오류를 감싸는 것까지 실제 SESClient 로 확인한다
         ses_client.send_email.side_effect = SESClient(boto_client).send_email
 
@@ -515,6 +522,22 @@ class TestSendAll:
             "연속 실패로 중단",
         ]
 
+    def test_previously_failed_email_in_other_case_is_sent_last(
+        self, closure, ses_client, create_user
+    ):
+        """실패 기록이 대소문자만 다른 계정에 있어도 같은 이메일로 보고 뒤로 보낸다"""
+        create_user("a@example.com")
+        NotiMailLog.objects.create(
+            user=create_user("A@example.com"),
+            subject=closure.SUBJECT,
+            is_success=False,
+        )
+        create_user("b@example.com")
+
+        closure.main(["--send"])
+
+        assert sent_emails(ses_client) == ["b@example.com", "a@example.com"]
+
     def test_sigterm_records_current_mail_then_stops(
         self, closure, ses_client, user, create_user, work_dir
     ):
@@ -566,6 +589,25 @@ class TestSendAll:
         ses_client.send_email.side_effect = fail_on_sigterm
 
         with pytest.raises(SystemExit):
+            closure.main(["--send"])
+
+        assert ses_client.send_email.call_count == 1
+        assert NotiMailLog.objects.get().is_success is False
+
+    def test_sigterm_while_waiting_stops_retrying(
+        self, closure, ses_client, user
+    ):
+        """재시도를 기다리는 동안 SIGTERM 을 받으면 다시 보내지 않고 실패로 남긴다"""
+        ses_client.send_email.side_effect = SendError("temporary")
+
+        with (
+            patch.object(
+                closure,
+                "sleep",
+                side_effect=lambda _: os.kill(os.getpid(), signal.SIGTERM),
+            ),
+            pytest.raises(SystemExit),
+        ):
             closure.main(["--send"])
 
         assert ses_client.send_email.call_count == 1
