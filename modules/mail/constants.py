@@ -9,6 +9,8 @@ SES v2 SendEmail 에러 코드 참고:
 AWS_AUTH_ERROR_CODES = {
     # Common
     "InvalidClientTokenId",
+    "UnrecognizedClientException",
+    "ExpiredTokenException",
     "AccessDeniedException",
     "MissingAuthenticationToken",
     "IncompleteSignature",

@@ -16,7 +16,8 @@ CSV 는 암호를 걸지 않고 쓰는 대신, 암호화된 디스크 이미지 
        insight/tasks/service_closure_export.py /Volumes/vd-export/requests.csv
 4. 같은 명령 끝에 --output /Volumes/vd-export/files 를 붙여 파일을 만든다.
    summary.csv 가 있고 로그 마지막 줄에 합계(요청 N건 = ...)가 나와야 끝난 것이다
-5. 맞는 계정이 없는 행은 DB 를 지우기 전에 바로잡는다. DB 를 지우면 다시 찾을 수 없다.
+5. 이메일이나 아이디가 맞지 않는 행은 DB 를 지우기 전에 물어보고 바로잡는다. DB 를
+   지우면 다시 찾을 수 없다.
    요청 파일을 고친 뒤 새 폴더(files2 등)로 4번을 다시 하고 앞서 만든 폴더는 지운다
 6. summary.csv 를 보고 보낸다. 받는 주소는 보낼 파일의 첫 줄에 적힌 이메일이다. 행 번호로
    requests.csv 에서 찾으면 그 파일을 고친 뒤 번호가 어긋나 남에게 보낼 수 있다.
@@ -215,7 +216,7 @@ class ServiceClosureExport:
     def _log_result(self) -> None:
         """합계는 맨 끝에 남긴다. 마지막 줄이 합계면 끝까지 돈 것이다"""
         exported = self.rows[READY] + self.rows[ASK_FIRST]
-        unmatched = sorted(self.rows[NO_EMAIL] + self.rows[NO_USERNAME])
+        unmatched = self.rows[NO_EMAIL] + self.rows[NO_USERNAME]
         repeated = {
             tuple(rows) for rows in self.account_rows.values() if len(rows) > 1
         }
@@ -225,7 +226,11 @@ class ServiceClosureExport:
         for title, groups in (
             ("답을 받은 뒤 보낼 행", [self.rows[ASK_FIRST]]),
             ("같은 계정을 다시 요청한 행", sorted(repeated)),
-            ("맞는 계정이 없는 행", [unmatched]),
+            ("이메일이 맞는 계정이 없는 행", [self.rows[NO_EMAIL]]),
+            (
+                "이메일은 맞고 velog 아이디가 다른 행",
+                [self.rows[NO_USERNAME]],
+            ),
         ):
             text = " / ".join(", ".join(map(str, rows)) for rows in groups)
             if text:

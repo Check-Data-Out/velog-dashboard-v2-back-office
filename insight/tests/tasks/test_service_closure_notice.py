@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 import sentry_sdk
 from botocore.exceptions import (
+    ClientError,
     ConnectionClosedError,
     ConnectTimeoutError,
     HTTPClientError,
@@ -349,6 +350,24 @@ class TestSendAll:
             "전체 발송: 대상 2명, 성공 0명, 실패 1명",
             f"중단: {error_class.__name__} (자세한 내용은 로그)",
         ]
+
+    @pytest.mark.parametrize(
+        "error_code", ["UnrecognizedClientException", "ExpiredTokenException"]
+    )
+    def test_stops_when_aws_key_is_rejected(
+        self, closure, ses_client, user, error_code
+    ):
+        """AWS 가 키를 거절하면 다른 사람에게도 실패하므로 재시도 없이 바로 멈춘다"""
+        boto_client = MagicMock()
+        boto_client.send_email.side_effect = ClientError(
+            {"Error": {"Code": error_code, "Message": "rejected"}}, "SendEmail"
+        )
+        ses_client.send_email.side_effect = SESClient(boto_client).send_email
+
+        with pytest.raises(AuthenticationError):
+            closure.main(["--send"])
+
+        assert boto_client.send_email.call_count == 1
 
     @pytest.mark.usefixtures("no_wait")
     def test_failed_mail_is_logged_with_user_id(

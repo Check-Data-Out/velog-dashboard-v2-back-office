@@ -370,7 +370,8 @@ class TestSafety:
             "확인만 함 (파일을 만들지 않음)",
             "DB 전체 계정 3개",
             "답을 받은 뒤 보낼 행: 3",
-            "맞는 계정이 없는 행: 4, 5",
+            "이메일이 맞는 계정이 없는 행: 4",
+            "이메일은 맞고 velog 아이디가 다른 행: 5",
             "요청 4건 = 내보내기 2건 (파일 3개) + 맞는 계정 없음 2건",
         ]
 
@@ -380,8 +381,9 @@ class TestSafety:
 
         run("me@example.com,wrong", "me@example.com,me", "no@x.com,me")
 
-        assert logs.messages[-2:] == [
-            "맞는 계정이 없는 행: 2, 4",
+        assert logs.messages[-3:] == [
+            "이메일이 맞는 계정이 없는 행: 4",
+            "이메일은 맞고 velog 아이디가 다른 행: 2",
             "요청 3건 = 내보내기 1건 (파일 1개) + 맞는 계정 없음 2건",
         ]
 
@@ -793,7 +795,7 @@ class TestRequestFile:
         export.main([str(requests)])
 
         assert logs.messages[-2:] == [
-            "맞는 계정이 없는 행: 3",
+            "이메일이 맞는 계정이 없는 행: 3",
             "요청 2건 = 내보내기 1건 (파일 1개) + 맞는 계정 없음 1건",
         ]
 
@@ -807,6 +809,6 @@ class TestRequestFile:
         export.main([str(requests)])
 
         assert logs.messages[-2:] == [
-            "맞는 계정이 없는 행: 2",
+            "이메일이 맞는 계정이 없는 행: 2",
             "요청 1건 = 내보내기 0건 (파일 0개) + 맞는 계정 없음 1건",
         ]
