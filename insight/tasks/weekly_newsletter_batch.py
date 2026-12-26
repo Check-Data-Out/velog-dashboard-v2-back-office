@@ -94,6 +94,8 @@ class WeeklyNewsletterBatch:
                 # 느슨한 시간 적용
                 sent_at__lt=self.before_a_week + timedelta(days=1),
                 is_success=True,
+                # 종료 안내처럼 뉴스레터가 아닌 메일의 기록은 남긴다
+                subject__regex=r"#\d+$",
             ).delete()[0]
 
             logger.info(f"Deleted {deleted_count} old mail logs")

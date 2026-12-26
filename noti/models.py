@@ -49,7 +49,7 @@ class NotiPost(TimeStampedModel):
 class NotiMailLog(TimeStampedModel):
     """
     메일 발송 로그
-    7일 이전의 메일 발송 성공 로그는 주간 뉴스레터 배치에서 삭제됨
+    7일 이전의 뉴스레터 발송 성공 로그는 주간 뉴스레터 배치에서 삭제됨
     """
 
     user = models.ForeignKey(
@@ -58,6 +58,11 @@ class NotiMailLog(TimeStampedModel):
         null=True,
         related_name="email_logs",
         verbose_name="수신자",
+    )
+    # 계정의 이메일은 로그인할 때 바뀔 수 있어 종료 안내 메일은 보낸 주소를 남긴다.
+    # 뉴스레터는 채우지 않는다
+    recipient_email = models.EmailField(
+        blank=True, null=True, verbose_name="받은 주소"
     )
     subject = models.CharField(max_length=255, verbose_name="메일 제목")
     body = models.TextField(verbose_name="메일 내용")

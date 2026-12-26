@@ -61,6 +61,7 @@ class TestWeeklyNewsletterBatch:
                 # 느슨한 시간 적용
                 sent_at__lt=newsletter_batch.before_a_week + timedelta(days=1),
                 is_success=True,
+                subject__regex=r"#\d+$",
             )
             mock_delete.assert_called_once()
 
@@ -86,12 +87,21 @@ class TestWeeklyNewsletterBatch:
             is_success=False,
         )
 
+        # 뉴스레터가 아닌 메일의 오래된 성공 로그 (삭제되지 않음)
+        old_notice_log = NotiMailLog.objects.create(
+            user=user,
+            subject="Velog Dashboard 서비스 종료 안내 (12월 31일)",
+            body="service closure notice",
+            is_success=True,
+        )
+
         # 과거 데이터로 설정
         before_a_week = get_local_now() - timedelta(weeks=1)
         old_success_log.sent_at = before_a_week
         old_fail_log.sent_at = before_a_week
+        old_notice_log.sent_at = before_a_week
         NotiMailLog.objects.bulk_update(
-            [old_success_log, old_fail_log], ["sent_at"]
+            [old_success_log, old_fail_log, old_notice_log], ["sent_at"]
         )
 
         # 현재 성공한 메일 로그 (삭제되지 않음)
@@ -110,9 +120,10 @@ class TestWeeklyNewsletterBatch:
         ]
 
         assert old_success_log.id not in remaining_logs_id
+        assert old_notice_log.id in remaining_logs_id
         assert old_fail_log.id in remaining_logs_id
         assert new_log.id in remaining_logs_id
-        assert len(remaining_logs_id) == 2
+        assert len(remaining_logs_id) == 3
 
     @patch("insight.tasks.weekly_newsletter_batch.logger")
     @pytest.mark.django_db

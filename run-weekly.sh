@@ -2,6 +2,8 @@
 
 # 운영 BO 서버에서 주간 배치(공통 분석·사용자 분석·뉴스레터 발송)를 실행하는 script
 # 사용법: ./run-weekly.sh <trend|user-analysis|newsletter>
+#         ./run-weekly.sh closure <--dry-run|--to 주소|--send>  서비스 종료 안내 메일 (수동 실행만)
+#         전체 발송은 SSH 가 끊겨도 결과 알림이 오게 nohup ./run-weekly.sh closure --send & 로 실행한다
 #
 # crontab 예시 (서버 시간대 UTC 기준, 월요일 07:00·09:30 KST)
 #   0 22 * * 0  <레포 폴더>/run-weekly.sh trend && <레포 폴더>/run-weekly.sh user-analysis
@@ -17,7 +19,7 @@ umask 077
 
 cd "$(dirname "$(readlink -f "$0")")"
 
-readonly USAGE="사용법: $0 <trend|user-analysis|newsletter>"
+readonly USAGE="사용법: $0 <trend|user-analysis|newsletter|closure> [closure 옵션: --dry-run, --to 주소, --send]"
 readonly BATCH_HOME="$HOME/weekly-batch"
 readonly LOG_DIR="$BATCH_HOME/logs"
 readonly METRICS_DIR="$BATCH_HOME/metrics"
@@ -46,6 +48,14 @@ case "$JOB" in
         WORKFLOW="Weekly Newsletter Batch"
         TITLE="*Weekly Newsletter Batch*"
         RESULT_FILE=newsletter_batch_result.txt
+        LIMIT=48m
+        ;;
+    closure)
+        SCRIPT=service_closure_notice
+        # GitHub 에는 없는 이름이라 겹침 확인에서 건너뛰지 않는다
+        WORKFLOW="Service Closure Notice"
+        TITLE="*Service Closure Notice*"
+        RESULT_FILE=service_closure_result.txt
         LIMIT=48m
         ;;
     *)
@@ -105,7 +115,7 @@ export MALLOC_ARENA_MAX=2
 # 메모리가 모자라면 커널이 gunicorn·consumer 보다 배치를 먼저 죽이게 하고(choom), CPU 도 양보한다(nice)
 log "$SCRIPT 시작 (제한 $LIMIT)"
 set +e
-timeout -k 60 "$LIMIT" nice -n 10 choom -n 1000 -- "$PYTHON" "insight/tasks/$SCRIPT.py"
+timeout -k 60 "$LIMIT" nice -n 10 choom -n 1000 -- "$PYTHON" "insight/tasks/$SCRIPT.py" "${@:2}"
 rc=$?
 set -e
 log "$SCRIPT 종료 (exit $rc)"

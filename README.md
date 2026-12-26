@@ -1,5 +1,7 @@
 # velog-dashboard-v2-back-office
 
+> **Velog Dashboard의 서비스 종료 시각은 2026년 12월 31일 밤 11시입니다.** 이 저장소의 코드는 기록으로 남겨 둡니다.
+
 Velog-Dashboard v2의 데이터, 스크래핑, 백오피스용 레포지토리입니다.
 
 ## Requirements
@@ -301,6 +303,7 @@ cd <레포>
 ./run-weekly.sh trend           # 공통 분석
 ./run-weekly.sh user-analysis   # 사용자 분석 (이번 주 공통 분석 행 필요)
 ./run-weekly.sh newsletter      # 뉴스레터 발송
+./run-weekly.sh closure --dry-run   # 서비스 종료 안내 메일. 대상 수만 확인 (시험 한 통은 --to 주소, 전체 발송은 --send)
 ```
 
 GitHub 에서 돌릴 때는 `gh workflow run "Weekly Analysis Batch"` 또는 `gh workflow run "Weekly Newsletter Batch"`. `workflow_dispatch` 도 판정 job(`guard`)을 거치므로, 이번 주 작업이 이미 끝났거나 실행 중이면 본 작업 없이 조용히 건너뛴다.
